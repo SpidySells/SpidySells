@@ -1,0 +1,9 @@
+# Same page routes as the rewrites in vercel.json. Other pages (/menu, /bag, ...) match their own HTML file.
+/about / 200
+/about/ / 200
+/contact / 200
+/contact/ / 200
+/reviews / 200
+/reviews/ / 200
+/products /menu 200
+/products/ /menu 200

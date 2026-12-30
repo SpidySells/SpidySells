@@ -299,7 +299,8 @@ export default function App(){
    supabase.from('products').select('*').order('created_at',{ascending:false}),
    supabase.from('branches').select('*').order('created_at',{ascending:false}),
    supabase.from('business_settings').select('*').limit(1).maybeSingle(),
-   supabase.from('branch_product_stock').select('product_id,branch_id,status')
+   supabase.from('branch_product_stock').select('product_id,branch_id,status'),
+   supabase.from('customer_reviews').select('*').order('created_at',{ascending:false}).limit(250)
   ]);
   if(o.error)setNotice('Orders: '+o.error.message);else setOrders(o.data||[]);if(!rv.error)setReviews(rv.data||[]);
   if(!p.error)setProducts(p.data||[]);
