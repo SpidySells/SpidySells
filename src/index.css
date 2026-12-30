@@ -1715,3 +1715,5 @@ html, body, body .site, body .site .site-content {
 .site .admin-page .table-wrap td .payment-actions b.payment-pill{color:#fff!important}
 .site .confirmation-review-section .review-section-heading p{color:#d8cbd1!important}
 .site .branch-map-card .branch-map-heading small{color:#c7b9c0!important}
+/* The heading font's old-style digits make order IDs hard to read. */
+.site .order-id{font-family:'DM Sans',sans-serif!important;font-variant-numeric:lining-nums;font-weight:700}
