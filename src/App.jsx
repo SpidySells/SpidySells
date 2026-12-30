@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { spidySellsLogo } from './spidy-logo.js';
 import { downloadOrdersFile } from './orders-export.js';
 import { DeliveryLocation, OrderLocation, deliveryPayload, destinationKey, emptyDelivery, missingDeliveryDetail } from './delivery-location.jsx';
-import { BulkQuantity, ComingSoon, DeliveryNotice, EventSpecial, eventOfferText } from './store-extras.jsx';
+import { BulkQuantity, ComingSoon, DeliveryNotice, DeveloperCredit, EventSpecial, eventOfferText } from './store-extras.jsx';
 import { DeliveryDate, DeliveryReport } from './admin-delivery.jsx';
 import { BranchFilter, CustomersPanel, DailySales, PaymentActions, ReviewsPanel, StockCount } from './admin-panels.jsx';
 import { NotificationSwitch, notifyNewOrders } from './admin-notify.jsx';
@@ -720,6 +720,6 @@ export default function App(){
   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#25D366"/><path fill="#fff" d="M17.25 14.65c-.28-.14-1.65-.82-1.91-.91-.26-.1-.44-.14-.63.14-.19.28-.72.91-.88 1.09-.16.19-.33.21-.61.07-.28-.14-1.18-.43-2.24-1.37-.83-.74-1.39-1.65-1.55-1.93-.16-.28-.02-.43.12-.57.12-.12.28-.33.42-.49.14-.16.19-.28.28-.47.09-.19.05-.35-.02-.49-.07-.14-.63-1.51-.86-2.07-.23-.54-.46-.47-.63-.48h-.54c-.19 0-.49.07-.75.35-.26.28-.98.96-.98 2.33s1 2.7 1.14 2.89c.14.19 1.97 3.01 4.77 4.22.67.29 1.19.47 1.6.6.67.21 1.28.18 1.76.11.54-.08 1.65-.68 1.88-1.34.23-.66.23-1.23.16-1.34-.07-.12-.26-.19-.54-.33Z"/></svg>
  </a>
  <a className="footer-phone-link" href="tel:+918910882074">Call +91 89108 82074</a>
-</div><div className="copyright">© {new Date().getFullYear()} Spidy Sells · Kolkata &amp; Howrah, India</div></footer>
+</div><div className="copyright">© {new Date().getFullYear()} Spidy Sells · Kolkata &amp; Howrah, India</div><DeveloperCredit/></footer>
  </div>{introPlaying&&<SpiderWelcomeIntro onSkip={finishIntro}/>}</div>
 }

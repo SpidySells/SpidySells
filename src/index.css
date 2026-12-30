@@ -1717,3 +1717,10 @@ html, body, body .site, body .site .site-content {
 .site .branch-map-card .branch-map-heading small{color:#c7b9c0!important}
 /* The heading font's old-style digits make order IDs hard to read. */
 .site .order-id{font-family:'DM Sans',sans-serif!important;font-variant-numeric:lining-nums;font-weight:700}
+
+/* Developer credit, bottom-right of the footer */
+.site .footer{position:relative;padding-bottom:58px}
+.site .footer .developer-credit{position:absolute;right:clamp(16px,2vw,28px);bottom:6px;margin:0;color:#b9b1a3!important;font:400 12px/32px 'DM Sans',sans-serif;letter-spacing:.3px;white-space:nowrap}
+.site .developer-credit a{display:inline-block;padding:0 2px;color:#f1ca7b!important;font-weight:600;letter-spacing:1px;text-decoration:none}
+.site .developer-credit a:hover,.site .developer-credit a:focus-visible{color:#fff!important;text-decoration:underline;text-underline-offset:4px}
+.floating-help{bottom:calc(20px + var(--footer-shown,0px))}

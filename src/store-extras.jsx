@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 
 const rupees = value => `₹${Number(value || 0).toLocaleString('en-IN')}`;
@@ -56,4 +56,20 @@ export function BulkQuantity({ item, onChange }) {
   useEffect(() => setValue(String(item.qty)), [item.qty]);
   const save = () => { const next = atLeast(value, item.min_quantity); setValue(String(next)); onChange(next); };
   return <label className="bulk-quantity">Boxes<input type="number" inputMode="numeric" min={item.min_quantity} value={value} onChange={event => setValue(event.target.value)} onBlur={save} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); save(); } }}/><small>Minimum {item.min_quantity}</small></label>;
+}
+
+// Bottom-right corner of the footer. The floating help button rides just above the footer, so it never covers it.
+export function DeveloperCredit() {
+  const credit = useRef(null);
+  useEffect(() => {
+    const page = document.documentElement, footer = credit.current.parentElement;
+    const place = () => page.style.setProperty('--footer-shown', `${Math.max(0, Math.round(window.innerHeight - footer.getBoundingClientRect().top))}px`);
+    const watcher = 'ResizeObserver' in window ? new ResizeObserver(place) : null;
+    watcher?.observe(document.body);
+    window.addEventListener('scroll', place, { passive: true });
+    window.addEventListener('resize', place);
+    place();
+    return () => { watcher?.disconnect(); window.removeEventListener('scroll', place); window.removeEventListener('resize', place); page.style.removeProperty('--footer-shown'); };
+  }, []);
+  return <div className="developer-credit" ref={credit}>Presented by <a href="https://utrixtechs.com" target="_blank" rel="noopener">UTRIXTECHS</a></div>;
 }
