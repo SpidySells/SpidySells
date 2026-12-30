@@ -15,6 +15,8 @@ const itemLine = item => {
 
 const paymentLabel = method => (method === 'online' ? 'Online (Razorpay)' : method === 'cash_on_pickup' ? 'Pay at takeaway' : pretty(method));
 
+const locationTypes = { gps: 'Shared by device', pin: 'Map pin', address: 'Approximate, from address' };
+
 const text = (header, width, get, wrap = false) => ({ header, width, get, type: String, wrap });
 const amount = (header, get) => ({ header, width: 14, get, type: Number, format: '#,##0.00' });
 
@@ -28,6 +30,14 @@ const orderColumns = [
   text('Pickup or delivery', 16, o => (o.order_type === 'TAKEAWAY' ? 'Pickup' : 'Delivery')),
   text('Branch', 16, o => o.branch),
   text('Delivery address', 40, o => o.delivery_address, true),
+  text('House / building', 20, o => o.delivery_house, true),
+  text('Street, area, city', 32, o => o.delivery_area, true),
+  text('Landmark / instructions', 28, o => o.delivery_landmark, true),
+  text('PIN code', 10, o => o.delivery_pincode),
+  { header: 'Latitude', width: 12, get: o => money(o.delivery_latitude), type: Number, format: '0.000000' },
+  { header: 'Longitude', width: 12, get: o => money(o.delivery_longitude), type: Number, format: '0.000000' },
+  text('Location type', 24, o => locationTypes[o.delivery_location_source]),
+  text('Google Maps link', 44, o => (o.delivery_latitude == null ? '' : `https://www.google.com/maps/search/?api=1&query=${Number(o.delivery_latitude)},${Number(o.delivery_longitude)}`)),
   { header: 'Delivery distance (km)', width: 14, get: o => money(o.delivery_distance_km), type: Number, format: '0.0' },
   text('Products ordered', 52, o => o.items.map(itemLine).join('\n'), true),
   { header: 'Total quantity', width: 10, get: o => o.items.reduce((sum, item) => sum + Number(item.quantity), 0), type: Number, format: '0' },

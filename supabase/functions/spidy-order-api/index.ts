@@ -244,8 +244,78 @@ async function deliveryAllowed(): Promise<boolean> {
 }
 
 function deliveryFeeFromMeters(distanceMeters: number): number {
-  // ₹15 per kilometre, rounded up to the nearest whole rupee.
-  return Math.ceil((distanceMeters / 1_000) * 15);
+  // ₹15 per kilometre, rounded up to the nearest whole rupee. There is no maximum distance.
+  // Multiply whole metres first: dividing first can round 16.6 km up by an extra rupee,
+  // which the database then rejects as a mismatched charge.
+  return Math.ceil((distanceMeters * 15) / 1_000);
+}
+
+type DeliveryPoint = { lat: number; lon: number };
+type DeliveryDetails = {
+  house: string;
+  area: string;
+  landmark: string;
+  pincode: string;
+  // Set when the customer shared their location or placed a map pin. This is the delivery destination.
+  point: (DeliveryPoint & { source: "gps" | "pin" }) | null;
+};
+
+function readPoint(value: any): DeliveryPoint {
+  const lat = typeof value?.lat === "number" ? value.lat : NaN;
+  const lon = typeof value?.lon === "number" ? value.lon : NaN;
+  // India, matching the address search. Not a delivery distance limit.
+  if (!(lat >= 6 && lat <= 38 && lon >= 68 && lon <= 98)) {
+    throw new Error("That location is outside India. Please move the pin or type your address.");
+  }
+  return { lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6 };
+}
+
+function readDelivery(value: any): DeliveryDetails {
+  const field = (name: string, max: number) => {
+    const text = typeof value?.[name] === "string" ? value[name].trim() : "";
+    if (text.length > max) throw new Error("The delivery address is too long.");
+    return text;
+  };
+  const details = { house: field("house", 150), area: field("area", 350), landmark: field("landmark", 200), pincode: field("pincode", 10) };
+  const point = value?.location
+    ? { ...readPoint(value.location), source: value.location.source === "gps" ? "gps" as const : "pin" as const }
+    : null;
+  return { ...details, point };
+}
+
+function requireAddress(delivery: DeliveryDetails) {
+  if (!delivery.house) throw new Error("Please enter your house, flat or building number.");
+  if (delivery.area.length < 3) throw new Error("Please enter your street, area and city.");
+  if (!/^[1-9]\d{5}$/.test(delivery.pincode)) throw new Error("Please enter a valid six-digit PIN code.");
+}
+
+function formatAddress({ house, area, landmark, pincode }: DeliveryDetails): string {
+  return [house, area, landmark && `Landmark: ${landmark}`, `PIN ${pincode}`].filter(Boolean).join(", ");
+}
+
+async function reverseGeocode(value: unknown) {
+  const { lat, lon } = readPoint(value);
+  if (!GEOAPIFY_API_KEY) throw new Error("Address lookup is not configured yet.");
+  if (!(await deliveryAllowed())) throw new Error("Delivery is currently unavailable.");
+  const url = new URL("https://api.geoapify.com/v1/geocode/reverse");
+  url.searchParams.set("lat", String(lat));
+  url.searchParams.set("lon", String(lon));
+  url.searchParams.set("format", "json");
+  url.searchParams.set("lang", "en");
+  url.searchParams.set("limit", "1");
+  url.searchParams.set("apiKey", GEOAPIFY_API_KEY);
+  const response = await fetch(url);
+  const payload = await response.json().catch(() => null);
+  const result = payload?.results?.[0];
+  if (!response.ok || !result) {
+    console.error("Geoapify reverse geocoding failed", response.status);
+    throw new Error("We couldn't look up the address for this spot.");
+  }
+  // House numbers near a pin are often a neighbour's, so the customer always enters their own.
+  const parts = [result.street, result.suburb, result.district, result.city ?? result.town ?? result.village, result.state]
+    .filter((part) => typeof part === "string" && part.trim());
+  const pincode = normalizePostcode(result.postcode);
+  return { area: [...new Set(parts)].join(", "), pincode: /^[1-9]\d{5}$/.test(pincode) ? pincode : "" };
 }
 
 function normalizePostcode(value: unknown): string {
@@ -339,7 +409,7 @@ async function geocodeAddress(
       const postcodePayload = await postcodeResponse.json().catch(() => null);
       if (!postcodeResponse.ok) {
         console.error("Geoapify postcode lookup failed", postcodeResponse.status);
-        throw new Error("We couldn't verify that PIN code. Please check it and try again.");
+        throw new Error("We couldn't verify that PIN code. Please check it, or pin your location on the map.");
       }
 
       const postcodeResults = (Array.isArray(postcodePayload?.results) ? postcodePayload.results : [])
@@ -350,7 +420,7 @@ async function geocodeAddress(
         );
 
       if (!postcodeResults.length) {
-        throw new Error(`Geoapify couldn't resolve PIN code ${expectedPostcode}. Please check the six-digit PIN code or add a nearby landmark.`);
+        throw new Error(`We couldn't find PIN code ${expectedPostcode}. Please check it, or pin your location on the map.`);
       }
       postcodeResults.sort((a: any, b: any) => geocodeScore(b) - geocodeScore(a));
       const postcodeResult = postcodeResults[0];
@@ -366,7 +436,7 @@ async function geocodeAddress(
   }
 
   if (!candidates.length) {
-    throw new Error("We could not locate that address. Add the street, area, city and PIN code.");
+    throw new Error("We could not locate that address. Check the street, area and PIN code, or pin your location on the map.");
   }
 
   candidates.sort((a: any, b: any) => {
@@ -390,13 +460,14 @@ async function geocodeAddress(
   };
 }
 
-async function getQuote(branchId: string, address: string) {
+// The branches rarely move, so look each one up once per running copy of this function.
+const branchPoints = new Map<string, Awaited<ReturnType<typeof geocodeAddress>>>();
+
+async function getQuote(branchId: string, delivery: DeliveryDetails) {
   if (!SUPABASE_URL || !SERVICE_KEY) throw new Error("Server configuration is incomplete.");
   if (!GEOAPIFY_API_KEY) throw new Error("Free delivery routing is not configured yet. The store owner needs to add GEOAPIFY_API_KEY in Supabase secrets.");
   if (!isUuid(branchId)) throw new Error("Please select a valid store location.");
-  const cleanAddress = address.trim();
-  if (cleanAddress.length < 10) throw new Error("Please enter the full address, including area and PIN code.");
-  if (cleanAddress.length > 500) throw new Error("The delivery address is too long.");
+  if (!delivery.point) requireAddress(delivery);
 
   const branch = await getBranch(branchId);
   if (!branch.delivery_enabled) throw new Error("Delivery is not available from this store location.");
@@ -404,10 +475,14 @@ async function getQuote(branchId: string, address: string) {
 
   // The branch address already contains its locality/city/state; avoid duplicating it,
   // because that can make geocoding match an unintended place.
-  const origin = await geocodeAddress(branch.address);
-  const destinationQuery = `${cleanAddress}, West Bengal, India`;
-  const postcodeMatch = cleanAddress.match(/\b([1-9]\d{5})\b/);
-  const destination = await geocodeAddress(destinationQuery, origin, postcodeMatch?.[1]);
+  const origin = branchPoints.get(branch.address) ?? await geocodeAddress(branch.address);
+  branchPoints.set(branch.address, origin);
+  const { house, area, pincode, point } = delivery;
+  // PIN codes 700-743 are West Bengal, except 737 (Sikkim). Other states are looked up as typed.
+  const state = /^7([0-3]|4[0-3])/.test(pincode) && !pincode.startsWith("737") ? ", West Bengal" : "";
+  const destination = point
+    ? { ...point, postcodeFallback: false }
+    : await geocodeAddress(`${house}, ${area}, ${pincode}${state}, India`, origin, pincode);
 
   const routeUrl = new URL("https://api.geoapify.com/v1/routing");
   routeUrl.searchParams.set("waypoints", `${origin.lat},${origin.lon}|${destination.lat},${destination.lon}`);
@@ -435,24 +510,9 @@ async function getQuote(branchId: string, address: string) {
     throw new Error("The driving-route service returned an error. Please try again shortly.");
   }
 
-  const distanceMeters = Number(routePayload?.results?.[0]?.distance);
-  if (!Number.isFinite(distanceMeters) || distanceMeters <= 0) {
-    throw new Error("No driving route was found for that address. Please add a nearby landmark or PIN code.");
-  }
-
-  // Catch obviously mismatched geocoding results before quoting a wildly inflated route.
-  const straightLineMeters = haversineMeters(origin, destination);
-  const plausibleRouteLimitMeters = Math.max(straightLineMeters * 3.5, straightLineMeters + 12_000);
-  if (distanceMeters > plausibleRouteLimitMeters) {
-    console.error("Geoapify route rejected as implausible", {
-      routeKm: Math.round(distanceMeters / 100) / 10,
-      straightLineKm: Math.round(straightLineMeters / 100) / 10,
-      ratio: Number((distanceMeters / Math.max(straightLineMeters, 1)).toFixed(2)),
-      originMatchType: origin.matchType,
-      destinationMatchType: destination.matchType,
-      postcodeMatched: Boolean(postcodeMatch),
-    });
-    throw new Error("The address lookup produced an unusually long route, so we haven't applied a potentially incorrect delivery charge. Please check the PIN code and locality, then try again.");
+  const distanceMeters = Math.round(Number(routePayload?.results?.[0]?.distance ?? NaN));
+  if (!Number.isFinite(distanceMeters) || distanceMeters < 0) {
+    throw new Error("No driving route was found to that location. Please move the pin to the nearest road, or contact us on WhatsApp.");
   }
 
   return {
@@ -462,6 +522,7 @@ async function getQuote(branchId: string, address: string) {
     distanceKm: distanceMeters / 1000,
     deliveryCharge: deliveryFeeFromMeters(distanceMeters),
     distanceApproximate: Boolean(destination.postcodeFallback),
+    destination: { lat: destination.lat, lon: destination.lon, source: point?.source ?? "address" },
   };
 }
 Deno.serve(async (req: Request) => {
@@ -487,12 +548,17 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  if (action === "reverse_geocode") {
+    try {
+      return json({ ok: true, ...(await reverseGeocode(body.location)) });
+    } catch (error) {
+      return json({ ok: false, message: error instanceof Error ? error.message : "We couldn't look up that address." });
+    }
+  }
+
   if (action === "quote") {
     try {
-      const branchId = body.branchId;
-      const address = body.address;
-      if (typeof address !== "string") throw new Error("Please enter your delivery address.");
-      const quote = await getQuote(String(branchId ?? ""), address);
+      const quote = await getQuote(String(body.branchId ?? ""), readDelivery(body.delivery));
       return json({
         ok: true,
         branchId: quote.branchId,
@@ -500,6 +566,7 @@ Deno.serve(async (req: Request) => {
         distanceKm: quote.distanceKm,
         deliveryCharge: quote.deliveryCharge,
         distanceApproximate: quote.distanceApproximate,
+        destination: quote.destination,
       });
     } catch (error) {
       return json({
@@ -518,7 +585,6 @@ Deno.serve(async (req: Request) => {
     const branchId = body.branchId;
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const phone = typeof body.phone === "string" ? body.phone.trim() : "";
-    const address = typeof body.address === "string" ? body.address.trim() : "";
     const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 1000) : "";
     const items = body.items;
 
@@ -539,24 +605,37 @@ Deno.serve(async (req: Request) => {
 
     const branch = await getBranch(branchId);
     let quote: Awaited<ReturnType<typeof getQuote>> | null = null;
+    let delivery: DeliveryDetails | null = null;
     if (kind === "pickup") {
       if (!branch.takeaway_enabled) throw new Error("Takeaway is not available at this location.");
     } else {
-      if (!address) throw new Error("Please enter your full delivery address.");
-      quote = await getQuote(branchId, address);
+      delivery = readDelivery(body.delivery);
+      requireAddress(delivery);
+      quote = await getQuote(branchId, delivery);
     }
 
     const rpcParams = {
       p_order_type: kind === "pickup" ? "TAKEAWAY" : "ONLINE DELIVERY",
       p_customer_name: name,
       p_customer_phone: phone,
-      p_delivery_address: kind === "delivery" ? address : null,
+      p_delivery_address: delivery ? formatAddress(delivery) : null,
       p_branch_id: branchId,
       p_notes: notes || null,
       p_items: items,
       p_delivery_distance_km: quote?.distanceKm ?? null,
       p_delivery_charge: quote?.deliveryCharge ?? 0,
       p_payment_method: requestedPaymentMethod,
+      p_delivery_location: delivery && quote
+        ? {
+          house: delivery.house,
+          area: delivery.area,
+          landmark: delivery.landmark,
+          pincode: delivery.pincode,
+          latitude: quote.destination.lat,
+          longitude: quote.destination.lon,
+          source: quote.destination.source,
+        }
+        : null,
     };
 
     const response = await dbRequest("rpc/create_customer_order", {

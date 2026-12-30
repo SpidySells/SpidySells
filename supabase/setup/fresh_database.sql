@@ -470,3 +470,63 @@ $q$ || anchor);
   if position('v_hours jsonb' in d) = 0 then raise exception 'Hours variable was not added'; end if;
   execute d;
 end $do$;
+
+-- Delivery location -----------------------------------------------------------
+-- The exact delivery point and address details for delivery orders. There is no distance limit.
+-- Only owner accounts can read these: customer lookups go through customer_order_json, which leaves the coordinates out.
+-- delivery_location_source: gps = device location, pin = placed on the map, address = looked up from the typed address (approximate).
+alter table public.orders
+  add column delivery_house text,
+  add column delivery_area text,
+  add column delivery_landmark text,
+  add column delivery_pincode text check (delivery_pincode ~ '^[1-9][0-9]{5}$'),
+  add column delivery_latitude numeric(9,6) check (delivery_latitude between -90 and 90),
+  add column delivery_longitude numeric(9,6) check (delivery_longitude between -180 and 180),
+  add column delivery_location_source text check (delivery_location_source in ('gps','pin','address')),
+  add constraint orders_delivery_point_complete check (
+    (delivery_latitude is null) = (delivery_longitude is null) and (delivery_latitude is null) = (delivery_location_source is null));
+
+do $do$
+declare
+  d text := pg_get_functiondef('public.create_customer_order(text,text,text,text,uuid,text,jsonb,numeric,numeric,text)'::regprocedure);
+  pair text[];
+begin
+  foreach pair slice 1 in array array[
+    [$q$p_payment_method text DEFAULT 'online'::text)$q$, $q$p_payment_method text DEFAULT 'online'::text, p_delivery_location jsonb DEFAULT NULL::jsonb)$q$],
+    [$q$    v_delivery := ceil(p_delivery_distance_km * 15);$q$,
+     $q$    if p_delivery_location->>'latitude' is null or p_delivery_location->>'longitude' is null
+      or length(trim(coalesce(p_delivery_location->>'house',''))) < 1 or p_delivery_location->>'pincode' is null then
+      raise exception 'Please add your house number, PIN code and delivery location';
+    end if;
+    v_delivery := ceil(p_delivery_distance_km * 15);$q$],
+    [$q$delivery_charge, delivery_distance_km, total, status, payment_method, payment_status)$q$,
+     $q$delivery_charge, delivery_distance_km, total, status, payment_method, payment_status,
+    delivery_house, delivery_area, delivery_landmark, delivery_pincode, delivery_latitude, delivery_longitude, delivery_location_source)$q$],
+    [$q$p_payment_method, 'pending')$q$,
+     $q$p_payment_method, 'pending',
+    nullif(trim(v_place->>'house'), ''), nullif(trim(v_place->>'area'), ''), nullif(trim(v_place->>'landmark'), ''), v_place->>'pincode',
+    (v_place->>'latitude')::numeric, (v_place->>'longitude')::numeric, v_place->>'source')$q$],
+    [$q$  v_hours jsonb;$q$,
+     $q$  v_hours jsonb;
+  v_place jsonb := case when p_order_type = 'ONLINE DELIVERY' then p_delivery_location end;$q$]
+  ] loop
+    if position(pair[1] in d) = 0 then raise exception 'Expected text not found: %', pair[1]; end if;
+    d := replace(d, pair[1], pair[2]);
+  end loop;
+  execute d;
+end $do$;
+drop function public.create_customer_order(text,text,text,text,uuid,text,jsonb,numeric,numeric,text);
+revoke all on function public.create_customer_order(text,text,text,text,uuid,text,jsonb,numeric,numeric,text,jsonb) from public, anon, authenticated;
+grant execute on function public.create_customer_order(text,text,text,text,uuid,text,jsonb,numeric,numeric,text,jsonb) to service_role;
+
+do $do$
+declare
+  d text := pg_get_functiondef('public.admin_export_orders(date)'::regprocedure);
+  anchor text := $q$    'delivery_address', o.delivery_address, 'branch', o.branch_name_snapshot,$q$;
+begin
+  if position(anchor in d) = 0 then raise exception 'Expected export columns not found'; end if;
+  execute replace(d, anchor, anchor || $q$
+    'delivery_house', o.delivery_house, 'delivery_area', o.delivery_area, 'delivery_landmark', o.delivery_landmark,
+    'delivery_pincode', o.delivery_pincode, 'delivery_latitude', o.delivery_latitude, 'delivery_longitude', o.delivery_longitude,
+    'delivery_location_source', o.delivery_location_source,$q$);
+end $do$;
