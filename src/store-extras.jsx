@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 
 const rupees = value => `₹${Number(value || 0).toLocaleString('en-IN')}`;
-export const maxBulkQuantity = 500;
-const clampBulk = (value, min) => Math.min(maxBulkQuantity, Math.max(min, Math.floor(Number(value)) || min));
+const atLeast = (value, min) => Math.max(min, Math.floor(Number(value)) || min);
+export const eventOfferText = (price, min) => `Event Special – ${rupees(price)} per box (Minimum ${min} boxes).`;
 
 // Shown on a confirmed order. The link opens a WhatsApp chat; it does not change the order.
 export function DeliveryNotice({ reference }) {
@@ -32,21 +32,20 @@ export function ComingSoon() {
 export function EventSpecial({ product, stock, onAdd }) {
   const min = product.min_quantity;
   const [quantity, setQuantity] = useState(String(min));
-  const boxes = clampBulk(quantity, min);
+  const boxes = atLeast(quantity, min);
   const blocked = stock === 'out_of_stock' || stock === 'loading';
-  return <section className="event-special" aria-label={product.name}>
+  return <section className="event-special" id="event-special" aria-label={product.name}>
     <div className="event-special-copy">
       <div className="spider-kicker"><i/> EVENT SPECIAL · BULK ORDER</div>
       <h2>{product.name}</h2>
       <p>{product.description}</p>
-      <div className="event-special-price"><b>{rupees(product.price)}<small> per box</small></b><b>{min} boxes<small> minimum order</small></b></div>
+      <p className="event-offer">{eventOfferText(product.price, min)}</p>
       <small>This price is only for this bulk box. Regular tiramisu prices stay the same. Tell us your event date in the order notes.</small>
     </div>
     <form onSubmit={event => { event.preventDefault(); setQuantity(String(boxes)); onAdd(product, boxes); }}>
-      <label>Number of boxes<input type="number" inputMode="numeric" min={min} max={maxBulkQuantity} step="1" required value={quantity} onChange={event => setQuantity(event.target.value)}/></label>
+      <label>Number of boxes<input type="number" inputMode="numeric" min={min} step="1" required value={quantity} onChange={event => setQuantity(event.target.value)}/></label>
       <div className="event-special-total" aria-live="polite"><span>{boxes} × {rupees(product.price)}</span><b>{rupees(boxes * product.price)}</b></div>
       <button className="spider-add" disabled={blocked}>{stock === 'out_of_stock' ? 'Out of stock at selected branch' : <>Add bulk order to bag <Plus size={16}/></>}</button>
-      <small>More than {maxBulkQuantity} boxes? Message us on WhatsApp.</small>
     </form>
   </section>;
 }
@@ -55,6 +54,6 @@ export function EventSpecial({ product, stock, onAdd }) {
 export function BulkQuantity({ item, onChange }) {
   const [value, setValue] = useState(String(item.qty));
   useEffect(() => setValue(String(item.qty)), [item.qty]);
-  const save = () => { const next = clampBulk(value, item.min_quantity); setValue(String(next)); onChange(next); };
-  return <label className="bulk-quantity">Boxes<input type="number" inputMode="numeric" min={item.min_quantity} max={maxBulkQuantity} value={value} onChange={event => setValue(event.target.value)} onBlur={save} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); save(); } }}/><small>Minimum {item.min_quantity}</small></label>;
+  const save = () => { const next = atLeast(value, item.min_quantity); setValue(String(next)); onChange(next); };
+  return <label className="bulk-quantity">Boxes<input type="number" inputMode="numeric" min={item.min_quantity} value={value} onChange={event => setValue(event.target.value)} onBlur={save} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); save(); } }}/><small>Minimum {item.min_quantity}</small></label>;
 }

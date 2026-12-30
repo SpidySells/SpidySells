@@ -531,7 +531,7 @@ begin
     'delivery_location_source', o.delivery_location_source,$q$);
 end $do$;
 
--- Delivery dates, bulk products, branch notes and the 31 December 2026 prices and hours -----------
+-- Delivery dates, bulk products, and the 31 December 2026 prices and hours -----------
 -- delivery_date: the day the owner agrees with the customer. Empty until the owner sets it in the dashboard.
 alter table public.orders
   add column delivery_date date,
@@ -542,8 +542,6 @@ create index orders_delivery_date_idx on public.orders(delivery_date) where deli
 alter table public.products
   add column is_bulk boolean not null default false,
   add column min_quantity integer not null default 1 check (min_quantity between 1 and 500);
--- Short note shown with the address, e.g. for a temporary location.
-alter table public.branches add column location_note text;
 
 do $do$
 declare
@@ -572,7 +570,7 @@ end $do$;
 
 update public.products set price = 150, price_200ml = 130, updated_at = now() where id = '11111111-1111-4111-8111-111111111111';
 update public.branches set name = 'Park Street', address = 'Beside Starbucks, Park Street, Kolkata, West Bengal',
-  location_note = 'Temporary location for December', opening_hours = 'Open 4:30 PM – 8:00 PM · Closed Tuesdays & Fridays',
+  opening_hours = 'Open 4:30 PM – 8:00 PM · Closed Tuesdays & Fridays',
   weekly_hours = '{"closed_days":[2,5],"slots":[["16:30","20:00"]]}', updated_at = now()
   where name = 'Kolkata';
 update public.branches set opening_hours = 'Open 8:00 AM – 1:00 PM, 9:30 PM – 11:30 PM · Closed Tuesdays & Fridays',
@@ -581,3 +579,15 @@ update public.branches set opening_hours = 'Open 8:00 AM – 1:00 PM, 9:30 PM �
 
 insert into public.products(id, name, description, price, published, available, is_bulk, min_quantity) values
  ('22222222-2222-4222-8222-222222222222', 'Event Special Tiramisù Box', 'Our event price for parties, weddings and celebrations.', 35, true, true, true, 20);
+
+-- Event Special: Rs 35 per box, minimum 25, no maximum. Regular items keep their limit of 50 per line.
+alter table public.products drop constraint products_min_quantity_check, add constraint products_min_quantity_check check (min_quantity >= 1);
+update public.products set price = 35, min_quantity = 25, updated_at = now() where id = '22222222-2222-4222-8222-222222222222';
+do $do$
+declare
+  d text := pg_get_functiondef('public.create_customer_order(text,text,text,text,uuid,text,jsonb,numeric,numeric,text,jsonb)'::regprocedure);
+  old_line text := $q$if v_qty > (case when v_product.is_bulk then 500 else 50 end) then$q$;
+begin
+  if position(old_line in d) = 0 then raise exception 'Expected quantity check not found'; end if;
+  execute replace(d, old_line, $q$if v_qty > 50 and not v_product.is_bulk then$q$);
+end $do$;

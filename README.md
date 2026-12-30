@@ -10,7 +10,7 @@ A mobile-first dessert storefront and owner dashboard for Spidy Sells, styled ar
 - Owner area: Supabase Auth login, orders dashboard, conversion statuses, completed-sales calculation, product and branch CRUD, store settings, password change and explicitly confirmed order reset.
 - Security foundation: Row Level Security, administrator allowlist, order status history and audit events.
 - Daily orders export: owner-only Excel file of every order placed on a chosen day, India time.
-- Initial seed: Classic Tiramisu at ₹150 (300 ml) and ₹130 (200 ml), and the Event Special box at ₹35 (minimum 20).
+- Initial seed: Classic Tiramisu at ₹150 (300 ml) and ₹130 (200 ml), and the Event Special box at ₹35 (minimum 25).
 
 ## Stack
 
