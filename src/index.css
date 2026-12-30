@@ -1576,3 +1576,7 @@ html, body, body .site, body .site .site-content {
 .brand-logo{width:66px;height:66px;border-radius:50%}
 .footer-logo{width:76px;height:76px;border-radius:50%}
 @media(max-width:760px){.brand-logo{width:46px!important;height:46px!important}}
+
+/* Messages must never sit behind the header or menu bar. */
+.site .notice{z-index:60!important}
+@media(min-width:761px){.site .notice{top:158px!important}}
