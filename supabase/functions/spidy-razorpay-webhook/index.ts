@@ -39,28 +39,11 @@ async function dbRequest(path: string, init: RequestInit = {}): Promise<Response
   });
 }
 
-async function findOrder(razorpayOrderId: string) {
-  const url = new URL(SUPABASE_URL + "/rest/v1/orders");
-  url.searchParams.set("select", "id,order_reference,total,status,payment_status,razorpay_payment_id,razorpay_order_id");
-  url.searchParams.set("razorpay_order_id", "eq." + razorpayOrderId);
-  url.searchParams.set("limit", "1");
-  const response = await dbRequest(url.pathname.replace("/rest/v1/", "") + url.search);
-  const rows = await response.json().catch(() => null);
-  if (!response.ok) throw new Error("Could not read the matching Spidy Sells order.");
-  return Array.isArray(rows) ? rows[0] ?? null : null;
-}
-
-async function patchOrder(orderId: string, values: Record<string, unknown>) {
-  const response = await dbRequest("orders?id=eq." + encodeURIComponent(orderId), {
-    method: "PATCH",
-    headers: { Prefer: "return=representation" },
-    body: JSON.stringify(values),
-  });
-  const rows = await response.json().catch(() => null);
-  if (!response.ok || !Array.isArray(rows) || rows.length !== 1) {
-    throw new Error("Could not update the matching Spidy Sells order.");
-  }
-  return rows[0];
+async function callDatabase(name: string, values: Record<string, unknown>) {
+  const response = await dbRequest("rpc/" + name, { method: "POST", body: JSON.stringify(values) });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) throw new Error("Could not update the matching Spidy Sells order.");
+  return result;
 }
 
 async function hmacHex(secret: string, message: string) {
@@ -118,57 +101,31 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const order = await findOrder(razorpayOrderId);
-    if (!order) {
+    if (event.event === "payment.failed") {
+      const response = await dbRequest("orders?select=id&limit=1&razorpay_order_id=eq." + razorpayOrderId);
+      const rows = await response.json().catch(() => null);
+      if (!response.ok || !Array.isArray(rows)) throw new Error("Could not read the matching Spidy Sells order.");
+      if (!rows[0]) return json({ ok: true, ignored: true });
+      return json({ ok: true, payment_status: await callDatabase("record_unpaid_online_order", { p_order_id: rows[0].id, p_result: "failed" }) });
+    }
+
+    if (payment.status !== "captured" || payment.currency !== "INR") {
+      return json({ ok: false, message: "Payment details do not match the order." }, 400);
+    }
+    // Repeats, late payments and amount checks are handled in one database step.
+    const { result } = await callDatabase("record_online_payment", {
+      p_razorpay_order_id: razorpayOrderId, p_razorpay_payment_id: razorpayPaymentId, p_amount_paise: Number(payment.amount),
+    });
+    if (result === "not_found") {
       console.error("Verified Razorpay webhook has no matching order yet.", { razorpayOrderId });
       return json({ ok: false, message: "Matching order not found yet." }, 500);
     }
-
-    if (event.event === "payment.failed") {
-      if (order.payment_status === "paid") return json({ ok: true, alreadyPaid: true });
-      await patchOrder(order.id, {
-        status: "cancelled",
-        payment_method: "online",
-        payment_status: "failed",
-        updated_at: new Date().toISOString(),
-      });
-      return json({ ok: true, updated: "failed" });
-    }
-
-    const expectedPaise = Math.round(Number(order.total) * 100);
-    if (payment.status !== "captured" || payment.currency !== "INR" || Number(payment.amount) !== expectedPaise) {
-      console.error("Captured Razorpay payment did not match the expected order amount.", {
-        razorpayOrderId,
-        paymentStatus: payment.status,
-        currency: payment.currency,
-      });
+    if (result === "mismatch") {
+      console.error("Captured Razorpay payment did not match the expected order amount.", { razorpayOrderId });
       return json({ ok: false, message: "Payment details do not match the order." }, 400);
     }
-    if (order.payment_status === "paid") {
-      if (order.razorpay_payment_id === razorpayPaymentId) return json({ ok: true, duplicate: true });
-      console.error("A second captured payment was reported for an already-paid order.", {
-        orderReference: order.order_reference,
-        razorpayOrderId,
-      });
-      return json({ ok: true, ignored: true, reason: "order_already_paid" });
-    }
-
-    const previousStatus = order.status;
-    await patchOrder(order.id, {
-      status: "confirmed",
-      payment_method: "online",
-      payment_status: "paid",
-      razorpay_payment_id: razorpayPaymentId,
-      updated_at: new Date().toISOString(),
-    });
-    if (previousStatus !== "confirmed") {
-      await dbRequest("order_status_history", {
-        method: "POST",
-        headers: { Prefer: "return=minimal" },
-        body: JSON.stringify({ order_id: order.id, old_status: previousStatus, new_status: "confirmed" }),
-      });
-    }
-    return json({ ok: true, updated: "paid", order_reference: order.order_reference });
+    if (result === "already_paid") console.error("A second captured payment was reported for an already-paid order.", { razorpayOrderId });
+    return json({ ok: true, result });
   } catch (error) {
     console.error("Razorpay webhook processing failed.", error instanceof Error ? error.message : "Unknown error");
     return json({ ok: false, message: "Could not process this payment notification." }, 500);

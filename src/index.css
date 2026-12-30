@@ -1604,6 +1604,10 @@ html, body, body .site, body .site .site-content {
 .location-message{padding:12px 14px;border:1px solid #7b2639;background:#2c141c}
 .pin-map{height:340px;border:1px solid #4c2530;background:#e9e4da;color:#171217}
 .pin-map .maplibregl-marker{cursor:grab}
+.location-check{display:grid;gap:10px;padding:14px;border:1px solid #b98a45;background:#20151b}
+.location-check-title{margin:0;color:#ffdca0;font:600 15px 'DM Sans',sans-serif}
+.location-check a{color:#ffb4bf}
+.location-confirm{min-height:46px;padding:10px 16px;border:0;background:#df1b38;color:#fff;font:600 14px 'DM Sans',sans-serif;cursor:pointer}
 .location-found{display:grid;gap:6px;color:#e7dce2}
 .location-found:empty{display:none}
 .location-found small,.location-privacy{font-size:12px;line-height:1.55;color:#cbbfc6}
@@ -1666,3 +1670,48 @@ html, body, body .site, body .site .site-content {
 .delivery-date-actions input{min-height:36px;padding:5px 8px;border:1px solid #b9a99a;background:#fff;color:#171217;font:500 13px 'DM Sans',sans-serif}
 .site .delivery-date-actions .outline-button:hover{background:#2c141c!important;color:#fff!important}
 .delivery-report .delivery-undated{flex:1 0 100%;margin:0;font-size:13px;line-height:1.55}
+
+/* Tracking, invoices, confirmation */
+.site .order-id{color:#ffdc91!important;letter-spacing:.3px;overflow-wrap:anywhere}
+.site .home-active-order .order-id{color:#7a1128!important}
+.site .home-active-order .customer-history-meta,.site .home-active-order>p{color:#4d4147!important;font-size:13px}
+.previous-orders-button{margin-top:16px}
+.track-this-order{margin-top:14px}
+.takeaway-notice{animation:none}
+.invoice-actions{display:grid;gap:10px;margin-top:22px}
+.invoice-actions .primary{width:100%;margin-top:0;justify-content:center}
+.site .whatsapp-share{display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;padding:10px 16px;border:0;background:#0d7a3e;color:#fff!important;font:700 15px 'DM Sans',sans-serif;cursor:pointer}
+.site .whatsapp-share:disabled{opacity:.6}
+.site .invoice-print{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;border:0;background:none;color:#e7dce2!important;font:500 14px 'DM Sans',sans-serif;text-decoration:underline;cursor:pointer}
+.review-error{color:#ffb3bd!important;font-size:14px}
+.review-form .review-error{color:#9b1c31!important}
+.location-unconfirmed{margin:10px 0;padding:12px 14px;border:1px solid #ffdc91;background:#2c2114;color:#fff3d6!important;font-size:14px;line-height:1.55}
+
+/* Dashboard: sales, customers, reviews, payments, stock counts */
+.panel-controls{display:flex;flex-wrap:wrap;gap:14px;margin:18px 0}
+.panel-controls label,.branch-filter{display:grid;gap:6px;width:max-content;max-width:100%;color:#f5f1f3;font-size:14px;font-weight:600}
+.branch-filter{margin-top:22px}.panel-controls .branch-filter{margin-top:0}
+.panel-controls input,.branch-filter select,.review-edit input,.review-edit select,.review-edit textarea,.stock-count input{min-height:44px;max-width:100%;padding:8px 12px;border:1px solid #cbb9a6;background:#fffdf9;color:#171217;font:500 15px 'DM Sans',sans-serif}
+.site .panel-title{margin:22px 0 12px;color:#fff}
+.panel-error,.panel-empty{padding:16px;border:1px solid #7b2639;color:#f5f1f3}
+.sales-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:14px 0}
+.sales-cards>div{display:grid;gap:6px;padding:18px;background:#fffdf9;color:#171217}
+.sales-cards small{color:#655960;font-size:13px}.sales-cards b{font:700 26px 'DM Sans',sans-serif}.sales-cards span{color:#4d4147;font-size:13px;line-height:1.5}
+.text-button{padding:0;border:0;background:none;color:#ffdc91;font:inherit;text-decoration:underline;cursor:pointer}
+.review-status{height:max-content;padding:4px 10px;color:#fff;font-size:13px;font-weight:700}
+.review-status.is-pending{background:#8a5a00}.review-status.is-approved{background:#1d6b3a}.review-status.is-rejected{background:#8f1d33}
+.review-order{display:block;margin:10px 0;color:#4d4147;font-size:13px;line-height:1.6}
+.review-admin-item .inline-actions{flex-wrap:wrap}
+.review-edit{display:grid;gap:10px;margin:12px 0}.review-edit label{display:grid;gap:5px;color:#24191e;font-size:13px;font-weight:600}
+.profile-item{display:block}
+.payment-actions{display:grid;justify-items:start;gap:6px;margin-top:7px}
+.payment-pill{padding:3px 9px;color:#fff!important;font-size:13px}
+.payment-pill.is-paid{background:#1d6b3a}.payment-pill.is-unpaid{background:#a91e3b}.payment-pill.is-refunded{background:#4a4246}
+.payment-alert{margin:0 0 12px;padding:11px 14px;border:2px solid #a91e3b;background:#fff1f3;color:#5c0f20!important;font-size:14px;line-height:1.5}
+.notify-switch{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:14px 0;color:#e7dce2;font-size:14px;line-height:1.5}
+.notify-switch span{flex:1 1 220px}
+.stock-count{display:flex;flex-wrap:wrap;align-items:end;gap:8px;flex:1 0 100%;margin-top:8px}
+.stock-count label{display:grid;gap:4px;font-size:13px}.stock-count input{width:140px}
+.site .admin-page .table-wrap td .payment-actions b.payment-pill{color:#fff!important}
+.site .confirmation-review-section .review-section-heading p{color:#d8cbd1!important}
+.site .branch-map-card .branch-map-heading small{color:#c7b9c0!important}

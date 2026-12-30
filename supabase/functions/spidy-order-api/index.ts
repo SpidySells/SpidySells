@@ -82,15 +82,88 @@ async function patchOrder(orderId: string, values: Record<string, unknown>) {
   return rows[0];
 }
 
-async function findOrderByRazorpayOrderId(razorpayOrderId: string) {
-  const url = new URL(`${SUPABASE_URL}/rest/v1/orders`);
-  url.searchParams.set("select", "id,order_reference,total,status,payment_method,payment_status,razorpay_order_id,razorpay_payment_id");
-  url.searchParams.set("razorpay_order_id", `eq.${razorpayOrderId}`);
-  url.searchParams.set("limit", "1");
-  const response = await dbRequest(url.pathname.replace("/rest/v1/", "") + url.search);
+type PaymentOrder = { id: string; order_reference: string; total: number; payment_status: string; razorpay_order_id: string | null };
+
+async function findOrders(filters: Record<string, string>, limit = 1): Promise<PaymentOrder[]> {
+  const query = new URLSearchParams({ select: "id,order_reference,total,payment_status,razorpay_order_id", ...filters, limit: String(limit) });
+  const response = await dbRequest(`orders?${query}`);
   const rows = await response.json().catch(() => null);
-  if (!response.ok) throw new Error("We couldn't look up this order. Please contact the store.");
-  return Array.isArray(rows) ? rows[0] ?? null : null;
+  if (!response.ok || !Array.isArray(rows)) throw new Error("We couldn't look up this order. Please contact the store.");
+  return rows;
+}
+
+async function callDatabase(name: string, values: Record<string, unknown>) {
+  const response = await dbRequest(`rpc/${name}`, { method: "POST", body: JSON.stringify(values) });
+  const result = await response.json().catch(() => null);
+  if (!response.ok) {
+    console.error("Database call failed", { name, status: response.status });
+    throw new Error("We couldn't update the order after the payment step. Please contact the store.");
+  }
+  return result;
+}
+
+// Call only with a payment Razorpay itself reports as captured. The database handles repeats and late payments.
+async function recordPayment(razorpayOrderId: string, payment: any) {
+  const recorded = await callDatabase("record_online_payment", {
+    p_razorpay_order_id: razorpayOrderId, p_razorpay_payment_id: payment.id, p_amount_paise: Number(payment.amount),
+  });
+  if (!recorded?.order) throw new Error("The payment details do not match this order. Please contact the store before trying again.");
+  return recorded;
+}
+
+const captureRequest = (amount: number) => ({ method: "POST", body: JSON.stringify({ amount, currency: "INR" }) });
+
+// Decides what happened to an unfinished online order by asking Razorpay, never by trusting the browser.
+async function settleUnpaidOrder(order: PaymentOrder, result: "failed" | "expired"): Promise<string> {
+  if (order.razorpay_order_id) {
+    const amount = Math.round(Number(order.total) * 100);
+    const listed = await razorpayRequest(`orders/${encodeURIComponent(order.razorpay_order_id)}/payments`);
+    const payments = (Array.isArray(listed?.items) ? listed.items : []).filter((payment: any) => Number(payment?.amount) === amount && payment?.currency === "INR");
+    let payment = payments.find((item: any) => item.status === "captured") ?? payments.find((item: any) => item.status === "authorized");
+    if (payment?.status === "authorized") payment = await razorpayRequest(`payments/${encodeURIComponent(payment.id)}/capture`, captureRequest(amount));
+    if (payment?.status === "captured") { await recordPayment(order.razorpay_order_id, payment); return "paid"; }
+  }
+  return await callDatabase("record_unpaid_online_order", { p_order_id: order.id, p_result: result });
+}
+
+// The customer closed the payment window or the payment was declined.
+async function closePayment(body: Record<string, unknown>) {
+  const razorpayOrderId = typeof body.razorpay_order_id === "string" ? body.razorpay_order_id.trim() : "";
+  const reference = typeof body.order_reference === "string" ? body.order_reference.trim().toUpperCase() : "";
+  if (!/^order_[A-Za-z0-9]+$/.test(razorpayOrderId) || !/^SS-[A-F0-9]{10}$/.test(reference)) throw new Error("Order not found.");
+  const [order] = await findOrders({ razorpay_order_id: `eq.${razorpayOrderId}`, order_reference: `eq.${reference}` });
+  if (!order) throw new Error("Order not found.");
+  return { ok: true, payment_status: await settleUnpaidOrder(order, body.declined === true ? "failed" : "expired") };
+}
+
+// Finishes online orders whose payment never arrived, for example when the customer closed the browser.
+async function settleOldPayments() {
+  const before = new Date(Date.now() - 30 * 60_000).toISOString();
+  const orders = await findOrders({ payment_method: "eq.online", payment_status: "eq.pending", status: "eq.pending", created_at: `lt.${before}`, order: "created_at" }, 10);
+  let settled = 0;
+  for (const order of orders) {
+    try { await settleUnpaidOrder(order, "expired"); settled++; }
+    catch (error) { console.error("Could not settle an unfinished payment", order.order_reference, error instanceof Error ? error.message : ""); }
+  }
+  return { ok: true, settled };
+}
+
+// A one-time upload link for a review photo, only for the customer of a completed order.
+async function reviewPhotoLink(body: Record<string, unknown>) {
+  const extension = ({ "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" } as Record<string, string>)[String(body.type)];
+  if (!extension) throw new Error("Use a JPG, PNG or WEBP image up to 5 MB.");
+  const order = await callDatabase("get_customer_order_status", {
+    p_order_reference: String(body.order_reference ?? ""), p_customer_phone: String(body.phone ?? ""),
+  });
+  if (!order || order.status !== "completed" || order.review_status) throw new Error("A photo can be added once, when reviewing a completed order.");
+  const path = `${order.id}-${crypto.randomUUID()}.${extension}`;
+  const response = await fetch(`${SUPABASE_URL}/storage/v1/object/upload/sign/customer-review-images/${path}`, {
+    method: "POST", headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`, "Content-Type": "application/json" }, body: "{}",
+  });
+  const payload = await response.json().catch(() => null);
+  const token = typeof payload?.url === "string" ? new URL(payload.url, "http://storage").searchParams.get("token") : null;
+  if (!response.ok || !token) throw new Error("The photo could not be prepared. Please try again or send your review without it.");
+  return { ok: true, path, token };
 }
 
 async function getExpectedRazorpaySignature(razorpayOrderId: string, razorpayPaymentId: string) {
@@ -129,7 +202,7 @@ async function verifyRazorpayPayment(body: Record<string, unknown>) {
     throw new Error("Razorpay returned an incomplete payment response. Do not retry the payment yet; contact the store if money was debited.");
   }
 
-  const order = await findOrderByRazorpayOrderId(razorpayOrderId);
+  const [order] = await findOrders({ razorpay_order_id: `eq.${razorpayOrderId}` });
   if (!order) throw new Error("We couldn't match this Razorpay payment to a Spidy Sells order.");
   const expectedPaise = Math.round(Number(order.total) * 100);
   if (!Number.isSafeInteger(expectedPaise) || expectedPaise <= 0) {
@@ -148,10 +221,7 @@ async function verifyRazorpayPayment(body: Record<string, unknown>) {
 
   if (payment.status === "authorized") {
     try {
-      payment = await razorpayRequest(`payments/${encodeURIComponent(razorpayPaymentId)}/capture`, {
-        method: "POST",
-        body: JSON.stringify({ amount: expectedPaise, currency: "INR" }),
-      });
+      payment = await razorpayRequest(`payments/${encodeURIComponent(razorpayPaymentId)}/capture`, captureRequest(expectedPaise));
     } catch {
       // An auto-capture setting or retry may race this request. Re-fetch the payment
       // and accept it only if Razorpay confirms that it is captured.
@@ -162,37 +232,10 @@ async function verifyRazorpayPayment(body: Record<string, unknown>) {
   if (payment.status !== "captured") {
     throw new Error("Razorpay has not confirmed a captured payment yet. Your order is not confirmed; contact the store if money was debited.");
   }
-  if (order.payment_status === "paid" && order.razorpay_payment_id && order.razorpay_payment_id !== razorpayPaymentId) {
-    throw new Error("This order has already been paid using a different payment. Please contact the store.");
-  }
 
-  const previousStatus = order.status;
-  const updated = await patchOrder(order.id, {
-    status: "confirmed",
-    payment_method: "online",
-    payment_status: "paid",
-    razorpay_payment_id: razorpayPaymentId,
-    updated_at: new Date().toISOString(),
-  });
-
-  if (previousStatus !== "confirmed") {
-    await dbRequest("order_status_history", {
-      method: "POST",
-      headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ order_id: order.id, old_status: previousStatus, new_status: "confirmed" }),
-    }).catch(() => undefined);
-  }
-
-  return {
-    ok: true,
-    id: updated.id,
-    order_reference: updated.order_reference,
-    total: updated.total,
-    status: updated.status,
-    payment_method: updated.payment_method,
-    payment_status: updated.payment_status,
-    razorpay_payment_id: updated.razorpay_payment_id,
-  };
+  const recorded = await recordPayment(razorpayOrderId, payment);
+  if (recorded.result === "already_paid") throw new Error("This order has already been paid using a different payment. Please contact the store.");
+  return { ...recorded.order, ok: true, razorpay_payment_id: razorpayPaymentId };
 }
 
 function json(body: unknown, status = 200): Response {
@@ -322,14 +365,16 @@ function normalizePostcode(value: unknown): string {
   return String(value ?? "").replace(/\D/g, "");
 }
 
-function haversineMeters(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
-  const radians = (degrees: number) => degrees * Math.PI / 180;
-  const dLat = radians(b.lat - a.lat);
-  const dLon = radians(b.lon - a.lon);
-  const lat1 = radians(a.lat);
-  const lat2 = radians(b.lat);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
-  return 6_371_000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(Math.max(0, 1 - h)));
+// Words that say little about where a place is.
+const commonWords = new Set("road street lane avenue marg sarani near opposite beside behind building house flat floor block sector india west bengal kolkata howrah the and".split(" "));
+const placeWords = (text: string) => [...new Set(text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2 && !/^\d+$/.test(word) && !commonWords.has(word)))];
+
+// Share of the customer's own place words found in a result. Geoapify's rating alone is not reliable here:
+// it can call an unrelated place a "full match".
+function wordMatch(result: any, words: string[]): number {
+  if (!words.length) return 0;
+  const found = new Set(placeWords([result?.name, result?.street, result?.suburb, result?.district, result?.formatted].filter(Boolean).join(" ")));
+  return words.filter((word) => found.has(word)).length / words.length;
 }
 
 function geocodeScore(result: any): number {
@@ -348,116 +393,45 @@ function geocodeScore(result: any): number {
     + Number(rank.confidence_building_level ?? 0);
 }
 
-async function geocodeAddress(
-  address: string,
-  bias?: { lat: number; lon: number },
-  expectedPostcode?: string,
-) {
+async function searchPlaces(params: Record<string, string>, bias?: DeliveryPoint) {
   const url = new URL("https://api.geoapify.com/v1/geocode/search");
-  url.searchParams.set("text", address);
-  url.searchParams.set("format", "json");
-  url.searchParams.set("limit", "10");
-  url.searchParams.set("filter", "countrycode:in");
-  url.searchParams.set("lang", "en");
+  for (const [name, value] of Object.entries({ format: "json", filter: "countrycode:in", lang: "en", ...params })) url.searchParams.set(name, value);
   if (bias) url.searchParams.set("bias", `proximity:${bias.lon},${bias.lat}`);
   url.searchParams.set("apiKey", GEOAPIFY_API_KEY);
-
   const response = await fetch(url);
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
-    const details = typeof payload?.message === "string" ? payload.message : `HTTP ${response.status}`;
-    console.error("Geoapify geocoding failed", response.status, details);
-    if (response.status === 401) {
-      console.error("Geoapify auth diagnostics (key value omitted)", {
-        configured: GEOAPIFY_API_KEY.length > 0,
-        length: GEOAPIFY_API_KEY.length,
-        surroundingWhitespaceWasTrimmed: GEOAPIFY_API_KEY_RAW !== GEOAPIFY_API_KEY,
-      });
-      throw new Error("Geoapify rejected the server's configured API credential (401). This is not an address problem. The server has recorded safe diagnostics without exposing the key.");
-    }
-    if (response.status === 403) {
-      throw new Error("Geoapify denied the geocoding request. Check the API key restrictions in the Geoapify dashboard.");
-    }
+    console.error("Geoapify geocoding failed", response.status, typeof payload?.message === "string" ? payload.message : "");
+    if (response.status === 401 || response.status === 403) throw new Error("Address lookup is not available right now. Please contact the store.");
     throw new Error("The address lookup service returned an error. Please try again shortly.");
   }
+  return (Array.isArray(payload?.results) ? payload.results : []).filter((match: any) =>
+    Number.isFinite(Number(match?.lat)) && Number.isFinite(Number(match?.lon)));
+}
 
-  let candidates = (Array.isArray(payload?.results) ? payload.results : []).filter((match: any) =>
-    Number.isFinite(Number(match?.lat)) && Number.isFinite(Number(match?.lon))
-  );
-  let postcodeFallback = false;
-  if (expectedPostcode) {
-    const postcodeMatches = candidates.filter((match: any) =>
-      normalizePostcode(match?.postcode) === expectedPostcode
-    );
-    if (postcodeMatches.length) {
-      candidates = postcodeMatches;
-    } else {
-      // Geoapify sometimes finds the correct address but omits its postcode from
-      // the free-form result. In that case, resolve the PIN code as its own
-      // structured search rather than failing or accepting a mismatched result.
-      const postcodeUrl = new URL("https://api.geoapify.com/v1/geocode/search");
-      postcodeUrl.searchParams.set("postcode", expectedPostcode);
-      postcodeUrl.searchParams.set("country", "India");
-      postcodeUrl.searchParams.set("type", "postcode");
-      postcodeUrl.searchParams.set("format", "json");
-      postcodeUrl.searchParams.set("limit", "3");
-      postcodeUrl.searchParams.set("filter", "countrycode:in");
-      if (bias) postcodeUrl.searchParams.set("bias", `proximity:${bias.lon},${bias.lat}`);
-      postcodeUrl.searchParams.set("apiKey", GEOAPIFY_API_KEY);
-
-      const postcodeResponse = await fetch(postcodeUrl);
-      const postcodePayload = await postcodeResponse.json().catch(() => null);
-      if (!postcodeResponse.ok) {
-        console.error("Geoapify postcode lookup failed", postcodeResponse.status);
-        throw new Error("We couldn't verify that PIN code. Please check it, or pin your location on the map.");
-      }
-
-      const postcodeResults = (Array.isArray(postcodePayload?.results) ? postcodePayload.results : [])
-        .filter((match: any) =>
-          Number.isFinite(Number(match?.lat)) &&
-          Number.isFinite(Number(match?.lon)) &&
-          normalizePostcode(match?.postcode) === expectedPostcode
-        );
-
-      if (!postcodeResults.length) {
-        throw new Error(`We couldn't find PIN code ${expectedPostcode}. Please check it, or pin your location on the map.`);
-      }
-      postcodeResults.sort((a: any, b: any) => geocodeScore(b) - geocodeScore(a));
-      const postcodeResult = postcodeResults[0];
-      return {
-        lat: Number(postcodeResult.lat),
-        lon: Number(postcodeResult.lon),
-        confidence: Number(postcodeResult?.rank?.confidence ?? 0),
-        postcode: normalizePostcode(postcodeResult?.postcode),
-        matchType: "postcode_fallback",
-        postcodeFallback: true,
-      };
-    }
+// Finds a typed address. areaOnly means nothing recognisable was found, so this is just the PIN code area.
+async function geocodeAddress(address: { house: string; area: string; pincode: string; rest: string } | string, bias?: DeliveryPoint) {
+  if (typeof address === "string") {
+    const [match] = (await searchPlaces({ text: address, limit: "10" })).sort((a: any, b: any) => geocodeScore(b) - geocodeScore(a));
+    if (!match) throw new Error("We could not locate that address.");
+    return { lat: Number(match.lat), lon: Number(match.lon), areaOnly: false, formatted: String(match.formatted ?? "") };
   }
-
-  if (!candidates.length) {
-    throw new Error("We could not locate that address. Check the street, area and PIN code, or pin your location on the map.");
+  const { house, area, pincode, rest } = address;
+  const words = placeWords(`${house} ${area}`);
+  const inPincode = (matches: any[]) => matches.filter((match) => normalizePostcode(match?.postcode) === pincode);
+  let matches = inPincode(await searchPlaces({ text: `${house}, ${area}, ${rest}`, limit: "10" }, bias));
+  // House and building names often confuse the search. Try the street and area alone when little was recognised.
+  if (!matches.some((match) => wordMatch(match, words) >= 0.5)) {
+    matches = [...matches, ...inPincode(await searchPlaces({ text: `${area}, ${rest}`, limit: "10" }, bias))];
   }
-
-  candidates.sort((a: any, b: any) => {
-    const scoreDifference = geocodeScore(b) - geocodeScore(a);
-    if (Math.abs(scoreDifference) > 0.25) return scoreDifference;
-    if (bias) {
-      return haversineMeters(bias, { lat: Number(a.lat), lon: Number(a.lon) })
-        - haversineMeters(bias, { lat: Number(b.lat), lon: Number(b.lon) });
-    }
-    return 0;
-  });
-
-  const match = candidates[0];
-  return {
-    lat: Number(match.lat),
-    lon: Number(match.lon),
-    confidence: Number(match?.rank?.confidence ?? 0),
-    postcode: normalizePostcode(match?.postcode),
-    matchType: String(match?.rank?.match_type ?? "unknown"),
-    postcodeFallback,
-  };
+  const best = matches.map((match) => ({ match, words: wordMatch(match, words) }))
+    .sort((a, b) => (b.words - a.words) * 60 + geocodeScore(b.match) - geocodeScore(a.match))[0];
+  if (best?.words > 0) {
+    return { lat: Number(best.match.lat), lon: Number(best.match.lon), areaOnly: false, formatted: String(best.match.formatted ?? "") };
+  }
+  const areas = inPincode(await searchPlaces({ postcode: pincode, country: "India", type: "postcode", limit: "3" }, bias));
+  if (!areas.length) throw new Error(`We couldn't find PIN code ${pincode}. Please check it, or pin your location on the map.`);
+  return { lat: Number(areas[0].lat), lon: Number(areas[0].lon), areaOnly: true, formatted: "" };
 }
 
 // Exact shop positions, confirmed by the owner. Address search placed the Howrah shop kilometres away.
@@ -499,8 +473,8 @@ async function getQuote(branchId: string, delivery: DeliveryDetails) {
   // PIN codes 700-743 are West Bengal, except 737 (Sikkim). Other states are looked up as typed.
   const state = /^7([0-3]|4[0-3])/.test(pincode) && !pincode.startsWith("737") ? ", West Bengal" : "";
   const destination = point
-    ? { ...point, postcodeFallback: false }
-    : await geocodeAddress(`${house}, ${area}, ${pincode}${state}, India`, origin, pincode);
+    ? { ...point, areaOnly: false, formatted: "" }
+    : await geocodeAddress({ house, area, pincode, rest: `${pincode}${state}, India` }, origin);
 
   const routeUrl = new URL("https://api.geoapify.com/v1/routing");
   routeUrl.searchParams.set("waypoints", `${origin.lat},${origin.lon}|${destination.lat},${destination.lon}`);
@@ -539,7 +513,11 @@ async function getQuote(branchId: string, delivery: DeliveryDetails) {
     distanceMeters,
     distanceKm: distanceMeters / 1000,
     deliveryCharge: deliveryFeeFromMeters(distanceMeters),
-    distanceApproximate: Boolean(destination.postcodeFallback),
+    // Only the PIN code area was found.
+    distanceApproximate: destination.areaOnly,
+    // Address search can be wrong, so a typed address is an estimate until the customer checks it on the map.
+    locationConfirmed: Boolean(point),
+    matchedAddress: destination.formatted,
     destination: { lat: destination.lat, lon: destination.lon, source: point?.source ?? "address" },
   };
 }
@@ -566,6 +544,19 @@ Deno.serve(async (req: Request) => {
     }
   }
 
+  const simpleActions: Record<string, () => Promise<unknown>> = {
+    close_payment: () => closePayment(body),
+    settle_old_payments: settleOldPayments,
+    review_photo: () => reviewPhotoLink(body),
+  };
+  if (typeof action === "string" && Object.hasOwn(simpleActions, action)) {
+    try {
+      return json(await simpleActions[action]());
+    } catch (error) {
+      return json({ ok: false, message: error instanceof Error ? error.message : "Please try again." });
+    }
+  }
+
   if (action === "reverse_geocode") {
     try {
       return json({ ok: true, ...(await reverseGeocode(body.location)) });
@@ -584,6 +575,8 @@ Deno.serve(async (req: Request) => {
         distanceKm: quote.distanceKm,
         deliveryCharge: quote.deliveryCharge,
         distanceApproximate: quote.distanceApproximate,
+        locationConfirmed: quote.locationConfirmed,
+        matchedAddress: quote.matchedAddress,
         destination: quote.destination,
       });
     } catch (error) {
@@ -654,6 +647,7 @@ Deno.serve(async (req: Request) => {
           source: quote.destination.source,
         }
         : null,
+      p_customer_key: isUuid(body.customerKey) ? body.customerKey : null,
     };
 
     const response = await dbRequest("rpc/create_customer_order", {
