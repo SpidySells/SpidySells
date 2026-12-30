@@ -1555,3 +1555,24 @@ html, body, body .site, body .site .site-content {
 .header .header-motto .motto-rule {
   background: linear-gradient(90deg, transparent, #b18a4b) !important;
 }
+
+/* Dashboard: daily export and full order details */
+.orders-export{display:flex;align-items:flex-end;flex-wrap:wrap;gap:14px;margin:18px 0;padding:18px 20px;border:1px solid #522632;background:#151218;color:#fff}
+.orders-export>div{flex:1 1 260px;display:grid;gap:4px}
+.orders-export small{color:#cbbfc4;line-height:1.5}
+.orders-export label{display:grid;gap:6px;font-size:12px;font-weight:700}
+.orders-export input{padding:10px 12px;border:1px solid #d4c5b7;background:#fffdf9;color:#171217;font:inherit}
+.order-details-row td{padding-top:0!important}
+.order-details-row dl{display:flex;flex-wrap:wrap;gap:8px 28px;margin:0;font-size:13px;line-height:1.5}
+.order-details-row dl>div{max-width:420px}
+.order-details-row dt{color:#655960;font-size:11px;font-weight:700}
+.order-details-row dd{margin:0;color:#171217;overflow-wrap:anywhere;white-space:pre-line}
+.order-details-row dd span{display:block}
+.order-details-row .order-note dd{font-weight:700}
+.orders-export .outline-button:hover{background:#fffdf9!important;color:#171217!important}
+.customer-orders-page .customer-history-form label{color:#fff8e9}
+
+/* The official logo is detailed, so it is shown slightly larger than the previous mark. */
+.brand-logo{width:66px;height:66px;border-radius:50%}
+.footer-logo{width:76px;height:76px;border-radius:50%}
+@media(max-width:760px){.brand-logo{width:46px!important;height:46px!important}}

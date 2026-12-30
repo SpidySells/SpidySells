@@ -8,6 +8,7 @@ A mobile-first dessert storefront and owner dashboard for Spidy Sells, styled ar
 - Orders: price-validated server-side order creation through a Postgres RPC; order inquiry saved before WhatsApp is opened.
 - Owner area: Supabase Auth login, orders dashboard, conversion statuses, completed-sales calculation, product and branch CRUD, store settings, password change and explicitly confirmed order reset.
 - Security foundation: Row Level Security, administrator allowlist, order status history and audit events.
+- Daily orders export: owner-only Excel file of every order placed on a chosen day, India time.
 - Initial seed: Classic Tiramisu at ₹130, provisional until the owner confirms the actual menu and price.
 
 ## Stack
@@ -15,7 +16,7 @@ A mobile-first dessert storefront and owner dashboard for Spidy Sells, styled ar
 - React + Vite
 - Supabase Auth + Postgres (database and authorization)
 - Lucide icons
-- Vercel deployment
+- Cloudflare Workers static hosting (`wrangler.jsonc`), deployed from the `main` branch
 
 ## Local development
 
@@ -27,9 +28,7 @@ npm run dev
 ## Required Supabase setup
 
 1. Open the Supabase project intended for Spidy Sells.
-2. Run these SQL files in order in the Supabase SQL Editor:
-   - `supabase/migrations/202610230001_spidy_sells.sql`
-   - `supabase/migrations/202610230002_seed_menu_and_admin_reset.sql`
+2. For a new, empty project, run `supabase/setup/fresh_database.sql` in the Supabase SQL Editor. It creates the whole database in one go. The files in `supabase/migrations` are the history of the original project and cannot be replayed from scratch.
 3. In Supabase Authentication, create the owner's user account. Do not enable public sign-up.
 4. Copy that user's UUID from Authentication → Users, then run as the project owner:
    ```sql
@@ -48,7 +47,7 @@ npm run dev
 
 The Vercel build can serve the frontend, but the app is not production-ready until the Supabase project and Vercel environment variables are configured and tested together.
 
-- [ ] Apply both migrations in order.
+- [ ] Run `supabase/setup/fresh_database.sql` on a new project.
 - [ ] Create the owner account and allowlist its UUID.
 - [ ] Add the Supabase URL and anon/publishable key to Vercel Preview and Production.
 - [ ] Add a real branch name, address, contact details and pickup instructions.

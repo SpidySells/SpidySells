@@ -4,6 +4,15 @@
     <loc>https://www.spidysells.com/</loc>
   </url>
   <url>
-    <loc>https://www.spidysells.com/menu</loc>
+    <loc>https://www.spidysells.com/products</loc>
+  </url>
+  <url>
+    <loc>https://www.spidysells.com/about</loc>
+  </url>
+  <url>
+    <loc>https://www.spidysells.com/contact</loc>
+  </url>
+  <url>
+    <loc>https://www.spidysells.com/reviews</loc>
   </url>
 </urlset>
