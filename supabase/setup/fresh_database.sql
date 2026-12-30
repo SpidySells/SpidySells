@@ -530,3 +530,54 @@ begin
     'delivery_pincode', o.delivery_pincode, 'delivery_latitude', o.delivery_latitude, 'delivery_longitude', o.delivery_longitude,
     'delivery_location_source', o.delivery_location_source,$q$);
 end $do$;
+
+-- Delivery dates, bulk products, branch notes and the 31 December 2026 prices and hours -----------
+-- delivery_date: the day the owner agrees with the customer. Empty until the owner sets it in the dashboard.
+alter table public.orders
+  add column delivery_date date,
+  add column is_bulk boolean not null default false,
+  add constraint orders_delivery_date_check check (delivery_date is null or order_type = 'ONLINE DELIVERY');
+create index orders_delivery_date_idx on public.orders(delivery_date) where delivery_date is not null;
+-- Bulk products have their own price and a minimum quantity. They never change the price of regular items.
+alter table public.products
+  add column is_bulk boolean not null default false,
+  add column min_quantity integer not null default 1 check (min_quantity between 1 and 500);
+-- Short note shown with the address, e.g. for a temporary location.
+alter table public.branches add column location_note text;
+
+do $do$
+declare
+  d text := pg_get_functiondef('public.create_customer_order(text,text,text,text,uuid,text,jsonb,numeric,numeric,text,jsonb)'::regprocedure);
+  pair text[];
+begin
+  foreach pair slice 1 in array array[
+    [$q$    if v_qty is null or v_qty < 1 or v_qty > 50 then raise exception 'Invalid quantity'; end if;$q$,
+     $q$    if v_qty is null or v_qty < 1 then raise exception 'Invalid quantity'; end if;$q$],
+    [$q$    if not found then raise exception 'A product is no longer available'; end if;$q$,
+     $q$    if not found then raise exception 'A product is no longer available'; end if;
+    if v_qty > (case when v_product.is_bulk then 500 else 50 end) then raise exception 'Invalid quantity'; end if;
+    if v_qty < v_product.min_quantity then raise exception 'The minimum order for % is %.', v_product.name, v_product.min_quantity; end if;
+    v_bulk := v_bulk or v_product.is_bulk;$q$],
+    [$q$  v_hours jsonb;$q$, $q$  v_hours jsonb;
+  v_bulk boolean := false;$q$],
+    [$q$coalesce(v_product.price_200ml, 99.00)$q$, $q$coalesce(v_product.price_200ml, v_product.price)$q$],
+    [$q$delivery_longitude, delivery_location_source)$q$, $q$delivery_longitude, delivery_location_source, is_bulk)$q$],
+    [$q$v_place->>'source')$q$, $q$v_place->>'source', v_bulk)$q$]
+  ] loop
+    if position(pair[1] in d) = 0 then raise exception 'Expected text not found: %', pair[1]; end if;
+    d := replace(d, pair[1], pair[2]);
+  end loop;
+  execute d;
+end $do$;
+
+update public.products set price = 150, price_200ml = 130, updated_at = now() where id = '11111111-1111-4111-8111-111111111111';
+update public.branches set name = 'Park Street', address = 'Beside Starbucks, Park Street, Kolkata, West Bengal',
+  location_note = 'Temporary location for December', opening_hours = 'Open 4:30 PM – 8:00 PM · Closed Tuesdays & Fridays',
+  weekly_hours = '{"closed_days":[2,5],"slots":[["16:30","20:00"]]}', updated_at = now()
+  where name = 'Kolkata';
+update public.branches set opening_hours = 'Open 8:00 AM – 1:00 PM, 9:30 PM – 11:30 PM · Closed Tuesdays & Fridays',
+  weekly_hours = '{"closed_days":[2,5],"slots":[["08:00","13:00"],["21:30","23:30"]]}', updated_at = now()
+  where name = 'Howrah';
+
+insert into public.products(id, name, description, price, published, available, is_bulk, min_quantity) values
+ ('22222222-2222-4222-8222-222222222222', 'Event Special Tiramisù Box', 'Our event price for parties, weddings and celebrations.', 35, true, true, true, 20);
