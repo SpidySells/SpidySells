@@ -460,8 +460,26 @@ async function geocodeAddress(
   };
 }
 
+// Exact shop positions, confirmed by the owner. Address search placed the Howrah shop kilometres away.
+// If a branch's address is edited in the dashboard, its position here must be updated too;
+// until then that branch is looked up by its new address.
+const shopLocations: Record<string, DeliveryPoint & { address: string }> = {
+  "6717fc21-6705-4859-aa49-e84c6255d50a": {
+    address: "Bankra Kabar Para, Life Line Pharmacy, Howrah, West Bengal", lat: 22.611094, lon: 88.275723,
+  },
+  "b9534271-fef7-4de3-adb7-3f3ffa5ddbe5": {
+    address: "Beside Starbucks, Park Street, Kolkata, West Bengal", lat: 22.552341, lon: 88.353385,
+  },
+};
+
+function shopLocation(branch: { id: string; address: string }): DeliveryPoint | null {
+  const shop = shopLocations[branch.id];
+  const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return shop && plain(shop.address) === plain(branch.address) ? { lat: shop.lat, lon: shop.lon } : null;
+}
+
 // The branches rarely move, so look each one up once per running copy of this function.
-const branchPoints = new Map<string, Awaited<ReturnType<typeof geocodeAddress>>>();
+const branchPoints = new Map<string, DeliveryPoint>();
 
 async function getQuote(branchId: string, delivery: DeliveryDetails) {
   if (!SUPABASE_URL || !SERVICE_KEY) throw new Error("Server configuration is incomplete.");
@@ -475,7 +493,7 @@ async function getQuote(branchId: string, delivery: DeliveryDetails) {
 
   // The branch address already contains its locality/city/state; avoid duplicating it,
   // because that can make geocoding match an unintended place.
-  const origin = branchPoints.get(branch.address) ?? await geocodeAddress(branch.address);
+  const origin = shopLocation(branch) ?? branchPoints.get(branch.address) ?? await geocodeAddress(branch.address);
   branchPoints.set(branch.address, origin);
   const { house, area, pincode, point } = delivery;
   // PIN codes 700-743 are West Bengal, except 737 (Sikkim). Other states are looked up as typed.
