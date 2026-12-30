@@ -249,7 +249,7 @@ export default function App(){
 
  useEffect(()=>{const target=pageToRoute[page];if(target&&window.location.pathname!==target)window.history.pushState({},'',target)},[page]);
  const shownPage=useRef(page);
- useEffect(()=>{if(shownPage.current===page)return;shownPage.current=page;window.scrollTo(0,0)},[page]);
+ useEffect(()=>{if(shownPage.current===page)return;shownPage.current=page;window.scrollTo({top:0,behavior:'instant'})},[page]);
  useEffect(()=>{
   if(page!=='history')return;
   let saved=null;
