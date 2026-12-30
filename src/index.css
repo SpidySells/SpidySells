@@ -1580,3 +1580,13 @@ html, body, body .site, body .site .site-content {
 /* Messages must never sit behind the header or menu bar. */
 .site .notice{z-index:60!important}
 @media(min-width:761px){.site .notice{top:158px!important}}
+
+/* Branch open or closed status, and the schedule fields in the dashboard */
+.branch-status{display:block;margin-top:8px;font-size:13px;font-weight:700;line-height:1.5}
+.site .branch-status.is-open{color:#8fe0ae!important}
+.site .branch-status.is-closed{color:#ff9aa8!important}
+.hours-fields{display:grid;gap:14px;margin:0;padding:16px;border:1px solid #d4c5b7}
+.hours-fields legend{padding:0 6px;font-size:13px;font-weight:700}
+.hours-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.hours-days{display:flex;flex-wrap:wrap;gap:8px 18px}
+.hours-days>span{flex:1 0 100%;font-size:13px;font-weight:700}

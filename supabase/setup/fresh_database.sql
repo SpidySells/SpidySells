@@ -416,3 +416,57 @@ begin
 end $$;
 revoke all on function public.admin_export_orders(date) from public, anon;
 grant execute on function public.admin_export_orders(date) to authenticated;
+
+-- Opening hours enforcement ---------------------------------------------------
+-- Opening hours the order system can check. India time.
+-- closed_days: 0 = Sunday ... 6 = Saturday. slots: [["opens","closes"], ...] in 24-hour time.
+-- A branch without a schedule is treated as open.
+alter table public.branches add column if not exists weekly_hours jsonb
+  check (weekly_hours is null or (jsonb_typeof(weekly_hours->'slots') = 'array' and jsonb_typeof(weekly_hours->'closed_days') = 'array'));
+
+update public.branches set weekly_hours = '{"closed_days":[2,5],"slots":[["16:00","19:30"]]}'
+  where weekly_hours is null and opening_hours = 'Open 4:00 PM – 7:30 PM · Closed Tuesdays & Fridays';
+update public.branches set weekly_hours = '{"closed_days":[2,5],"slots":[["08:30","12:00"],["20:30","23:00"]]}'
+  where weekly_hours is null and opening_hours = '8:30 AM–12 PM · 8:30 PM–11 PM · Closed Tuesdays & Fridays';
+
+create function public.branch_hours_status(p_hours jsonb, p_at timestamptz) returns jsonb
+language plpgsql stable set search_path = '' as $$
+declare
+  v_local timestamp := p_at at time zone 'Asia/Kolkata';
+  v_day date;
+  v_slot record;
+begin
+  if p_hours is null then return jsonb_build_object('open', true); end if;
+  for i in 0..7 loop
+    v_day := v_local::date + i;
+    continue when p_hours->'closed_days' @> to_jsonb(extract(dow from v_day)::integer);
+    for v_slot in
+      select v_day + (s->>0)::time as opens, v_day + (s->>1)::time as closes
+      from jsonb_array_elements(p_hours->'slots') s order by (s->>0)::time
+    loop
+      if v_local >= v_slot.opens and v_local < v_slot.closes then return jsonb_build_object('open', true); end if;
+      if v_slot.opens > v_local then
+        return jsonb_build_object('open', false, 'next', to_char(v_slot.opens, 'FMDay, FMDD FMMonth "at" FMHH12:MI AM'));
+      end if;
+    end loop;
+  end loop;
+  return jsonb_build_object('open', false, 'next', null);
+end $$;
+revoke all on function public.branch_hours_status(jsonb, timestamptz) from public, anon, authenticated;
+
+do $do$
+declare
+  d text := pg_get_functiondef('public.create_customer_order(text,text,text,text,uuid,text,jsonb,numeric,numeric,text)'::regprocedure);
+  anchor text := $q$  if p_order_type = 'TAKEAWAY' and not v_branch.takeaway_enabled then$q$;
+begin
+  if position(anchor in d) = 0 then raise exception 'Expected branch check not found'; end if;
+  d := replace(d, '  v_delivery numeric(10,2) := 0;', '  v_delivery numeric(10,2) := 0;' || chr(10) || '  v_hours jsonb;');
+  d := replace(d, anchor, $q$  v_hours := public.branch_hours_status(v_branch.weekly_hours, now());
+  if not (v_hours->>'open')::boolean then
+    raise exception '% is closed right now. %', v_branch.name,
+      coalesce('It opens on ' || (v_hours->>'next') || '.', 'Please choose another branch.');
+  end if;
+$q$ || anchor);
+  if position('v_hours jsonb' in d) = 0 then raise exception 'Hours variable was not added'; end if;
+  execute d;
+end $do$;

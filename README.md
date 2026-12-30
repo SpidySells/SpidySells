@@ -6,6 +6,7 @@ A mobile-first dessert storefront and owner dashboard for Spidy Sells, styled ar
 
 - Storefront: location selection, takeaway/delivery choice, live menu from Supabase, product cards, bag, quantities and checkout.
 - Orders: price-validated server-side order creation through a Postgres RPC; order inquiry saved before WhatsApp is opened.
+- Opening hours: each branch has a weekly schedule (India time); the database refuses orders while the branch is closed.
 - Owner area: Supabase Auth login, orders dashboard, conversion statuses, completed-sales calculation, product and branch CRUD, store settings, password change and explicitly confirmed order reset.
 - Security foundation: Row Level Security, administrator allowlist, order status history and audit events.
 - Daily orders export: owner-only Excel file of every order placed on a chosen day, India time.
