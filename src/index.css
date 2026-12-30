@@ -1654,7 +1654,7 @@ html, body, body .site, body .site .site-content {
 .bulk-quantity{display:grid;gap:5px;color:#e7dce2;font-size:13px}
 .bulk-quantity input{width:110px}
 .bulk-quantity small{font-size:12px}
-.location-note{display:block;width:max-content;max-width:100%;margin-top:7px;padding:3px 9px;background:#ffdc91;color:#2b1113!important;font-size:12px!important;font-weight:700;line-height:1.5}
+.site .site-content .location-note.location-note{display:block;width:max-content;max-width:100%;margin-top:7px;padding:3px 9px;background:#ffdc91;color:#2b1113!important;font-size:12px!important;font-weight:700;line-height:1.5}
 
 /* Dashboard: order sections, bulk badge, delivery dates */
 .order-sections{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 12px}
